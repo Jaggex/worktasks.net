@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
 
 const RUN_ID = Date.now();
 const TAG_TESTI = `testi-${RUN_ID}`;
@@ -8,7 +8,8 @@ const TASK_1 = `testi tehtävä ${RUN_ID}`;
 const TASK_2 = `testi 2 ${RUN_ID}`;
 const TASK_3 = `testi 3 ${RUN_ID}`;
 
-// All tests start already authenticated via global setup (e2e/global-setup.ts)
+// All tests start already authenticated via the setup project (e2e/auth.setup.ts),
+// against a fresh in-memory MongoDB started by e2e/test-server.mjs.
 
 test("landing page redirects authenticated user to app", async ({ page }) => {
   await page.goto("/");
@@ -615,6 +616,169 @@ test("rename workspace", async ({ page }) => {
   // Clean up — delete the workspace
   page.on("dialog", (dialog) => dialog.accept());
   await page.getByRole("link", { name: renamedName }).click();
+  await page.waitForURL(/\/workspaces\/.+/, { timeout: 10_000 });
+  await page.getByRole("button", { name: "Delete workspace" }).click();
+  await page.waitForURL("/workspaces", { timeout: 10_000 });
+});
+
+async function createPersonalTask(page: Page, title: string, message?: string) {
+  await page.getByRole("link", { name: "New task" }).click();
+  const createSection = page.locator("section").filter({ hasText: "Create new task" });
+  await expect(createSection.getByPlaceholder("Title")).toBeVisible();
+  await createSection.getByPlaceholder("Title").fill(title);
+  if (message) {
+    await createSection.getByPlaceholder("Message (optional)").fill(message);
+  }
+  await page.getByRole("button", { name: "Add task" }).click();
+  await page.waitForURL("/", { timeout: 10_000 });
+}
+
+function personalSection(page: Page) {
+  return page.locator("section").filter({ hasText: /Personal tasks/i });
+}
+
+test("message indicator shows only for tasks with a message", async ({ page }) => {
+  const withMessage = `with message ${RUN_ID}`;
+  const withoutMessage = `without message ${RUN_ID}`;
+  const messageText = `hidden message body ${RUN_ID}`;
+
+  await page.goto("/");
+  await page.waitForLoadState("networkidle");
+  await createPersonalTask(page, withMessage, messageText);
+  await createPersonalTask(page, withoutMessage);
+  await page.goto("/");
+  await page.waitForLoadState("networkidle");
+
+  const section = personalSection(page);
+  const titleButton = (title: string) =>
+    // Native <button> only: the drag-and-drop row wrapper also has role="button"
+    section.locator("button").filter({ has: page.getByText(title, { exact: true }) });
+
+  await expect(titleButton(withMessage).getByTestId("message-indicator")).toBeVisible();
+  await expect(titleButton(withoutMessage).getByTestId("message-indicator")).toHaveCount(0);
+
+  // Message is hidden until the title is clicked
+  await expect(section.getByText(messageText)).not.toBeVisible();
+  await titleButton(withMessage).click();
+  await expect(section.getByText(messageText)).toBeVisible();
+
+  // Clean up
+  await section.getByLabel(`Select ${withMessage}`).check();
+  await section.getByLabel(`Select ${withoutMessage}`).check();
+  await section.getByRole("button", { name: "Delete selected (2)" }).click();
+  await page.waitForTimeout(500);
+  await page.waitForLoadState("networkidle");
+  await expect(section.getByText(withMessage, { exact: true })).not.toBeVisible();
+  await expect(section.getByText(withoutMessage, { exact: true })).not.toBeVisible();
+});
+
+test("bulk complete personal tasks, then bulk uncomplete on completed page", async ({ page }) => {
+  const titles = [`bulk complete 1 ${RUN_ID}`, `bulk complete 2 ${RUN_ID}`];
+
+  await page.goto("/");
+  await page.waitForLoadState("networkidle");
+  for (const title of titles) {
+    await createPersonalTask(page, title);
+  }
+  await page.goto("/");
+  await page.waitForLoadState("networkidle");
+
+  // Select both on the pending page; Complete comes before Delete
+  let section = personalSection(page);
+  for (const title of titles) {
+    await section.getByLabel(`Select ${title}`).check();
+  }
+  const bulkButtons = section.getByRole("button", { name: /selected \(2\)/ });
+  await expect(bulkButtons).toHaveText(["Complete selected (2)", "Delete selected (2)"]);
+
+  await section.getByRole("button", { name: "Complete selected (2)" }).click();
+  await page.waitForTimeout(500);
+  await page.waitForLoadState("networkidle");
+  for (const title of titles) {
+    await expect(page.getByText(title, { exact: true })).not.toBeVisible();
+  }
+
+  // They are on the completed page, where the bulk action is Uncomplete
+  await page.goto("/completed");
+  await page.waitForLoadState("networkidle");
+  section = personalSection(page);
+  for (const title of titles) {
+    await expect(section.getByText(title, { exact: true })).toBeVisible();
+    await section.getByLabel(`Select ${title}`).check();
+  }
+  await expect(section.getByRole("button", { name: /selected \(2\)/ })).toHaveText([
+    "Uncomplete selected (2)",
+    "Delete selected (2)",
+  ]);
+  await section.getByRole("button", { name: "Uncomplete selected (2)" }).click();
+  await page.waitForTimeout(500);
+  await page.waitForLoadState("networkidle");
+  for (const title of titles) {
+    await expect(section.getByText(title, { exact: true })).not.toBeVisible();
+  }
+
+  // Back on the pending page; clean up
+  await page.goto("/");
+  await page.waitForLoadState("networkidle");
+  section = personalSection(page);
+  for (const title of titles) {
+    await expect(section.getByText(title, { exact: true })).toBeVisible();
+  }
+  await section.getByRole("button", { name: "Select all" }).click();
+  await section.getByRole("button", { name: /Delete selected/ }).click();
+  await page.waitForTimeout(500);
+  await page.waitForLoadState("networkidle");
+  for (const title of titles) {
+    await expect(section.getByText(title, { exact: true })).not.toBeVisible();
+  }
+});
+
+test("bulk complete shared tasks, then delete workspace", async ({ page }) => {
+  const workspaceName = `e2e bulk complete workspace ${RUN_ID}`;
+  const sharedTitles = [`shared complete 1 ${RUN_ID}`, `shared complete 2 ${RUN_ID}`];
+
+  await page.goto("/workspaces");
+  await page.waitForLoadState("networkidle");
+  await page.locator('input[name="name"]').fill(workspaceName);
+  await page.getByRole("button", { name: "Create workspace" }).click();
+  await page.waitForURL(/\/workspaces\/.+/, { timeout: 10_000 });
+
+  for (const title of sharedTitles) {
+    await page.goto("/");
+    await page.waitForLoadState("networkidle");
+    await page.getByRole("link", { name: "New task" }).click();
+    const createSection = page.locator("section").filter({ hasText: "Create new task" });
+    await expect(createSection.getByPlaceholder("Title")).toBeVisible();
+    await createSection.getByPlaceholder("Title").fill(title);
+    await createSection.getByRole("button", { name: "Shared" }).click();
+    await page.getByRole("button", { name: "Add task" }).click();
+    await page.waitForURL("/", { timeout: 10_000 });
+  }
+
+  await page.goto("/");
+  await page.waitForLoadState("networkidle");
+  const workspaceSection = page.locator("section").filter({ hasText: `${workspaceName} — Shared Tasks` });
+  await workspaceSection.getByRole("button", { name: "Select all" }).click();
+  await workspaceSection.getByRole("button", { name: "Complete selected (2)" }).click();
+  await page.waitForTimeout(500);
+  await page.waitForLoadState("networkidle");
+  for (const title of sharedTitles) {
+    await expect(workspaceSection.getByText(title, { exact: true })).not.toBeVisible();
+  }
+
+  // Completed page shows them under the workspace
+  await page.goto("/completed");
+  await page.waitForLoadState("networkidle");
+  const completedSection = page.locator("section").filter({ has: page.getByRole("heading", { name: workspaceName, exact: true }) });
+  for (const title of sharedTitles) {
+    await expect(completedSection.getByText(title, { exact: true })).toBeVisible();
+  }
+
+  // Clean up: deleting the workspace
+  page.on("dialog", (dialog) => dialog.accept());
+  await page.getByRole("link", { name: "Workspaces" }).click();
+  await page.waitForLoadState("networkidle");
+  await page.getByRole("link", { name: workspaceName }).click();
   await page.waitForURL(/\/workspaces\/.+/, { timeout: 10_000 });
   await page.getByRole("button", { name: "Delete workspace" }).click();
   await page.waitForURL("/workspaces", { timeout: 10_000 });

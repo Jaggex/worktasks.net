@@ -1,7 +1,7 @@
 "use client";
 
 import type { CSSProperties, ReactNode } from "react";
-import { useEffect, useMemo, useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
 
 import {
   DndContext,
@@ -25,7 +25,14 @@ import type { Task } from "@/lib/tasks";
 import { TaskEntry } from "@/components/tasks/TaskEntry";
 import { TaskEntryActions } from "@/components/tasks/TaskEntryActions";
 import { TaskEditForm } from "@/components/tasks/TaskEditForm";
-import { deleteTask, reorderPendingTasks, setTaskCompleted } from "@/actions/tasks";
+import { BulkActionBar } from "@/components/tasks/BulkActionBar";
+import {
+  deleteSelectedTasks,
+  deleteTask,
+  reorderPendingTasks,
+  setSelectedTasksCompleted,
+  setTaskCompleted,
+} from "@/actions/tasks";
 
 type TaskListDndProps = {
   tasks: Task[];
@@ -37,6 +44,7 @@ export function TaskListDnd({ tasks, allTags }: TaskListDndProps) {
   const [isPending, startTransition] = useTransition();
   const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set());
   const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
@@ -47,6 +55,14 @@ export function TaskListDnd({ tasks, allTags }: TaskListDndProps) {
     setOptimisticTasks(tasks);
 
     setExpandedIds((current) => {
+      const next = new Set<string>();
+      for (const task of tasks) {
+        if (current.has(task.id)) next.add(task.id);
+      }
+      return next;
+    });
+
+    setSelectedIds((current) => {
       const next = new Set<string>();
       for (const task of tasks) {
         if (current.has(task.id)) next.add(task.id);
@@ -64,7 +80,41 @@ export function TaskListDnd({ tasks, allTags }: TaskListDndProps) {
     });
   }
 
-  const ids = useMemo(() => optimisticTasks.map((t) => t.id), [optimisticTasks]);
+  function toggleSelected(taskId: string) {
+    setSelectedIds((current) => {
+      const next = new Set(current);
+      if (next.has(taskId)) next.delete(taskId);
+      else next.add(taskId);
+      return next;
+    });
+  }
+
+  function handleSelectAll() {
+    if (selectedIds.size === optimisticTasks.length) {
+      setSelectedIds(new Set());
+    } else {
+      setSelectedIds(new Set(optimisticTasks.map((t) => t.id)));
+    }
+  }
+
+  function runBulkAction(label: string, action: (ids: string[]) => Promise<void>) {
+    const selected = Array.from(selectedIds);
+    if (selected.length === 0) return;
+    const previous = optimisticTasks;
+    setOptimisticTasks((current) => current.filter((t) => !selectedIds.has(t.id)));
+    setSelectedIds(new Set());
+
+    startTransition(async () => {
+      try {
+        await action(selected);
+      } catch (error) {
+        console.error(`${label} failed`, error);
+        setOptimisticTasks(previous);
+      }
+    });
+  }
+
+  const ids = optimisticTasks.map((t) => t.id);
 
   const sensors = useSensors(
     useSensor(PointerSensor, {
@@ -122,6 +172,11 @@ export function TaskListDnd({ tasks, allTags }: TaskListDndProps) {
   function handleDelete(taskId: string) {
     const previous = optimisticTasks;
     setOptimisticTasks((current) => current.filter((t) => t.id !== taskId));
+    setSelectedIds((current) => {
+      const next = new Set(current);
+      next.delete(taskId);
+      return next;
+    });
 
     startTransition(async () => {
       try {
@@ -133,8 +188,87 @@ export function TaskListDnd({ tasks, allTags }: TaskListDndProps) {
     });
   }
 
+  const allSelected = optimisticTasks.length > 0 && selectedIds.size === optimisticTasks.length;
+  const selectedAllCompleted =
+    selectedIds.size > 0 &&
+    optimisticTasks.every((t) => !selectedIds.has(t.id) || t.completed);
+
+  function renderRow(task: Task, index: number) {
+    const isEven = index % 2 === 0;
+    const bgVariant = isEven ? "zinc-700" : "zinc-800";
+
+    if (editingTaskId === task.id) {
+      return (
+        <div
+          className={`rounded-xl p-4 ${isEven ? "bg-zinc-700" : "bg-zinc-800"}`}
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <TaskEditForm
+            taskId={task.id}
+            initialTitle={task.title}
+            initialMessage={task.message}
+            initialDueDate={task.dueDate}
+            initialTags={task.tags}
+            allTags={allTags}
+            bgVariant={bgVariant}
+            onCancel={() => setEditingTaskId(null)}
+          />
+        </div>
+      );
+    }
+
+    return (
+      <div className="flex items-center gap-2">
+        <input
+          type="checkbox"
+          aria-label={`Select ${task.title}`}
+          checked={selectedIds.has(task.id)}
+          onChange={() => toggleSelected(task.id)}
+          onPointerDown={(e) => e.stopPropagation()}
+          className="h-4 w-4 shrink-0 accent-zinc-200"
+        />
+        <div className="min-w-0 flex-1">
+          <TaskEntry
+            index={index}
+            title={task.title}
+            message={task.message}
+            dueDate={task.dueDate}
+            tags={task.tags}
+            completed={task.completed}
+            expanded={expandedIds.has(task.id)}
+            onToggleExpanded={() => toggleExpanded(task.id)}
+            rightSlot={
+              <TaskEntryActions
+                completed={task.completed}
+                onCompletedChange={(completed) =>
+                  handleCompletedChange(task.id, completed)
+                }
+                onDelete={() => handleDelete(task.id)}
+                onEdit={() => handleEdit(task.id)}
+              />
+            }
+          />
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className={isPending ? "opacity-70" : undefined}>
+      <BulkActionBar
+        allSelected={allSelected}
+        selectedCount={selectedIds.size}
+        onSelectAll={handleSelectAll}
+        completeLabel={selectedAllCompleted ? "Uncomplete" : "Complete"}
+        onComplete={() =>
+          runBulkAction("Bulk complete", (ids) =>
+            setSelectedTasksCompleted(ids, !selectedAllCompleted)
+          )
+        }
+        onDelete={() => runBulkAction("Bulk delete", deleteSelectedTasks)}
+        disabled={isPending}
+      />
+
       {mounted ? (
         <DndContext
           sensors={sensors}
@@ -145,44 +279,7 @@ export function TaskListDnd({ tasks, allTags }: TaskListDndProps) {
             <div className="space-y-2">
               {optimisticTasks.map((task, index) => (
                 <SortableTaskEntry key={task.id} taskId={task.id} isEditing={editingTaskId === task.id}>
-                  {editingTaskId === task.id ? (
-                    <div
-                      className={`rounded-xl p-4 ${index % 2 === 0 ? "bg-zinc-700" : "bg-zinc-800"}`}
-                      onPointerDown={(e) => e.stopPropagation()}
-                    >
-                      <TaskEditForm
-                        taskId={task.id}
-                        initialTitle={task.title}
-                        initialMessage={task.message}
-                        initialDueDate={task.dueDate}
-                        initialTags={task.tags}
-                        allTags={allTags}
-                        bgVariant={index % 2 === 0 ? "zinc-700" : "zinc-800"}
-                        onCancel={() => setEditingTaskId(null)}
-                      />
-                    </div>
-                  ) : (
-                    <TaskEntry
-                      index={index}
-                      title={task.title}
-                      message={task.message}
-                      dueDate={task.dueDate}
-                      tags={task.tags}
-                      completed={task.completed}
-                      expanded={expandedIds.has(task.id)}
-                      onToggleExpanded={() => toggleExpanded(task.id)}
-                      rightSlot={
-                        <TaskEntryActions
-                          completed={task.completed}
-                          onCompletedChange={(completed) =>
-                            handleCompletedChange(task.id, completed)
-                          }
-                          onDelete={() => handleDelete(task.id)}
-                          onEdit={() => handleEdit(task.id)}
-                        />
-                      }
-                    />
-                  )}
+                  {renderRow(task, index)}
                 </SortableTaskEntry>
               ))}
             </div>
@@ -191,45 +288,7 @@ export function TaskListDnd({ tasks, allTags }: TaskListDndProps) {
       ) : (
         <div className="space-y-2">
           {optimisticTasks.map((task, index) => (
-            editingTaskId === task.id ? (
-              <div
-                key={task.id}
-                className={`rounded-xl p-4 ${index % 2 === 0 ? "bg-zinc-700" : "bg-zinc-800"}`}
-              >
-                <TaskEditForm
-                  taskId={task.id}
-                  initialTitle={task.title}
-                  initialMessage={task.message}
-                  initialDueDate={task.dueDate}
-                  initialTags={task.tags}
-                  allTags={allTags}
-                  bgVariant={index % 2 === 0 ? "zinc-700" : "zinc-800"}
-                  onCancel={() => setEditingTaskId(null)}
-                />
-              </div>
-            ) : (
-              <TaskEntry
-                key={task.id}
-                index={index}
-                title={task.title}
-                message={task.message}
-                dueDate={task.dueDate}
-                tags={task.tags}
-                completed={task.completed}
-                expanded={expandedIds.has(task.id)}
-                onToggleExpanded={() => toggleExpanded(task.id)}
-                rightSlot={
-                  <TaskEntryActions
-                    completed={task.completed}
-                    onCompletedChange={(completed) =>
-                      handleCompletedChange(task.id, completed)
-                    }
-                    onDelete={() => handleDelete(task.id)}
-                    onEdit={() => handleEdit(task.id)}
-                  />
-                }
-              />
-            )
+            <div key={task.id}>{renderRow(task, index)}</div>
           ))}
         </div>
       )}

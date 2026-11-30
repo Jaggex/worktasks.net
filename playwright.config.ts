@@ -1,7 +1,6 @@
 import { defineConfig, devices } from "@playwright/test";
-import { loadEnvConfig } from "@next/env";
 
-loadEnvConfig(process.cwd());
+import { E2E_BASE_URL } from "./e2e/test-env.mjs";
 
 export default defineConfig({
   testDir: "./e2e",
@@ -11,7 +10,7 @@ export default defineConfig({
   workers: 1,
   reporter: process.env.CI ? "github" : "html",
   use: {
-    baseURL: "http://localhost:3000",
+    baseURL: E2E_BASE_URL,
     trace: "on-first-retry",
   },
   projects: [
@@ -28,10 +27,12 @@ export default defineConfig({
       dependencies: ["setup"],
     },
   ],
+  // Runs `next dev` against a throwaway in-memory MongoDB (never the dev DB).
+  // Never reuse an already-running server: it could be connected to a real DB.
   webServer: {
-    command: "npm run dev",
-    url: "http://localhost:3000",
-    reuseExistingServer: !process.env.CI,
-    timeout: 120_000,
+    command: "node e2e/test-server.mjs",
+    url: E2E_BASE_URL,
+    reuseExistingServer: false,
+    timeout: 180_000,
   },
 });

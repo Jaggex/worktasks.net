@@ -16,13 +16,8 @@ jobs:
   test:
     runs-on: ubuntu-latest
 
-    env:
-      MONGODB_URI: ${{ secrets.MONGODB_URI }}
-      MONGODB_DB_NAME: ${{ secrets.MONGODB_DB_NAME }}
-      NEXTAUTH_SECRET: ${{ secrets.NEXTAUTH_SECRET }}
-      NEXTAUTH_URL: http://localhost:3000
-      TEST_USER_EMAIL: ${{ secrets.TEST_USER_EMAIL }}
-      TEST_USER_PASSWORD: ${{ secrets.TEST_USER_PASSWORD }}
+    # E2E tests run against an in-memory MongoDB with a seeded test user
+    # (see e2e/test-server.mjs), so no database or user secrets are needed here.
 
     steps:
       - name: Checkout
@@ -36,6 +31,12 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Cache MongoDB binary for in-memory test DB
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/mongodb-binaries
+          key: mongodb-binaries-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
 
       - name: Install Playwright browsers
         run: npx playwright install --with-deps chromium

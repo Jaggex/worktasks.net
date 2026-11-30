@@ -3,7 +3,14 @@
 import { useState, useEffect, useTransition } from "react";
 
 import type { Task } from "@/lib/tasks";
-import { setSharedTaskCompleted, deleteSharedTask, deleteSelectedSharedTasks, updateSharedTask } from "@/actions/tasks";
+import {
+  setSharedTaskCompleted,
+  setSelectedSharedTasksCompleted,
+  deleteSharedTask,
+  deleteSelectedSharedTasks,
+  updateSharedTask,
+} from "@/actions/tasks";
+import { BulkActionBar } from "@/components/tasks/BulkActionBar";
 import { TaskEntry } from "@/components/tasks/TaskEntry";
 import { TaskEntryActions } from "@/components/tasks/TaskEntryActions";
 import { TaskEditForm } from "@/components/tasks/TaskEditForm";
@@ -49,6 +56,22 @@ export function SharedTaskList({ tasks, workspaceId, allTags }: SharedTaskListPr
     });
   }
 
+  function handleCompleteSelected() {
+    const ids = Array.from(selectedIds);
+    if (ids.length === 0) return;
+    const completed = !selectedAllCompleted;
+    const previous = optimisticTasks;
+    setOptimisticTasks((current) => current.filter((t) => !selectedIds.has(t.id)));
+    setSelectedIds(new Set());
+    startTransition(async () => {
+      try {
+        await setSelectedSharedTasksCompleted(ids, workspaceId, completed);
+      } catch {
+        setOptimisticTasks(previous);
+      }
+    });
+  }
+
   function handleCompletedChange(taskId: string, completed: boolean) {
     startTransition(async () => {
       await setSharedTaskCompleted(taskId, workspaceId, completed);
@@ -69,6 +92,9 @@ export function SharedTaskList({ tasks, workspaceId, allTags }: SharedTaskListPr
   }
 
   const allSelected = optimisticTasks.length > 0 && selectedIds.size === optimisticTasks.length;
+  const selectedAllCompleted =
+    selectedIds.size > 0 &&
+    optimisticTasks.every((t) => !selectedIds.has(t.id) || t.completed);
 
   if (optimisticTasks.length === 0) {
     return (
@@ -80,25 +106,15 @@ export function SharedTaskList({ tasks, workspaceId, allTags }: SharedTaskListPr
 
   return (
     <div className={isPending ? "opacity-70" : undefined}>
-      <div className="mb-2 flex items-center gap-2">
-        <button
-          type="button"
-          onClick={handleSelectAll}
-          className="rounded-md bg-zinc-800 px-1 py-1.5 text-xs text-zinc-300 hover:bg-zinc-700 hover:text-white"
-        >
-          {allSelected ? "Deselect all" : "Select all"}
-        </button>
-        {selectedIds.size > 0 ? (
-          <button
-            type="button"
-            onClick={handleDeleteSelected}
-            disabled={isPending}
-            className="rounded-md bg-zinc-800 px-3 py-1.5 text-xs text-red-400 hover:bg-zinc-700 hover:text-red-300 disabled:opacity-60"
-          >
-            Delete selected ({selectedIds.size})
-          </button>
-        ) : null}
-      </div>
+      <BulkActionBar
+        allSelected={allSelected}
+        selectedCount={selectedIds.size}
+        onSelectAll={handleSelectAll}
+        completeLabel={selectedAllCompleted ? "Uncomplete" : "Complete"}
+        onComplete={handleCompleteSelected}
+        onDelete={handleDeleteSelected}
+        disabled={isPending}
+      />
       <div className="space-y-1">
         {optimisticTasks.map((task, index) =>
           editingTaskId === task.id ? (
@@ -124,6 +140,7 @@ export function SharedTaskList({ tasks, workspaceId, allTags }: SharedTaskListPr
             <div key={task.id} className="flex items-center gap-2">
               <input
                 type="checkbox"
+                aria-label={`Select ${task.title}`}
                 checked={selectedIds.has(task.id)}
                 onChange={(e) =>
                   setSelectedIds((current) => {

@@ -367,6 +367,28 @@ export async function deleteTaskById(ownerId: string, taskId: string) {
   await collection.deleteOne({ _id: new ObjectId(taskId), ownerId: normalizedOwnerId });
 }
 
+export async function setTasksCompletedByIds(
+  ownerId: string,
+  taskIds: string[],
+  completed: boolean
+) {
+  if (!isNonEmptyString(ownerId) || taskIds.length === 0) return;
+  const normalizedOwnerId = normalizeOwnerId(ownerId);
+
+  await ensureMongoTasksReady();
+  const collection = await getTasksCollection();
+  const baseOrder = await getNextOrder(normalizedOwnerId, completed);
+
+  await collection.bulkWrite(
+    taskIds.map((id, index) => ({
+      updateOne: {
+        filter: { _id: new ObjectId(id), ownerId: normalizedOwnerId },
+        update: { $set: { completed, order: baseOrder + index } },
+      },
+    }))
+  );
+}
+
 export async function deleteTasksByIds(ownerId: string, taskIds: string[]) {
   if (!isNonEmptyString(ownerId) || taskIds.length === 0) return;
   const normalizedOwnerId = normalizeOwnerId(ownerId);
@@ -446,4 +468,36 @@ export async function deleteSharedTasksByIds(taskIds: string[], workspaceId: str
   const collection = await getTasksCollection();
   const objectIds = taskIds.map((id) => new ObjectId(id));
   await collection.deleteMany({ _id: { $in: objectIds }, scope: "shared", workspaceId });
+}
+
+export async function setSharedTasksCompletedByIds(
+  taskIds: string[],
+  workspaceId: string,
+  completed: boolean,
+  completedBy?: string
+) {
+  if (taskIds.length === 0) return;
+  await ensureMongoTasksReady();
+  const collection = await getTasksCollection();
+  const filter = {
+    _id: { $in: taskIds.map((id) => new ObjectId(id)) },
+    scope: "shared" as const,
+    workspaceId,
+  };
+
+  if (completed) {
+    await collection.updateMany(filter, {
+      $set: {
+        completed: true,
+        order: 0,
+        completedBy: completedBy ?? undefined,
+        completedAt: new Date(),
+      },
+    });
+  } else {
+    await collection.updateMany(filter, {
+      $set: { completed: false, order: 0 },
+      $unset: { completedBy: "", completedAt: "" },
+    });
+  }
 }

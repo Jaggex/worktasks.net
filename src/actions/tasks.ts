@@ -13,6 +13,8 @@ import {
   reorderPendingTasksById,
   setTaskCompletedById,
   setSharedTaskCompletedById,
+  setSharedTasksCompletedByIds,
+  setTasksCompletedByIds,
   deleteSharedTaskById,
   deleteSharedTasksByIds,
   updateTaskById,
@@ -185,6 +187,40 @@ export async function deleteSelectedTasks(taskIds: string[]) {
   const ids = taskIdsSchema.parse(taskIds);
 
   await deleteTasksByIds(ownerId, ids);
+  revalidatePath("/");
+  revalidatePath("/completed");
+}
+
+export async function setSelectedTasksCompleted(taskIds: string[], completed: boolean) {
+  const session = await requireSession();
+  const ownerId = requireOwnerId(session);
+  const ids = taskIdsSchema.parse(taskIds);
+  const isCompleted = z.boolean().parse(completed);
+
+  await setTasksCompletedByIds(ownerId, ids, isCompleted);
+  revalidatePath("/");
+  revalidatePath("/completed");
+}
+
+export async function setSelectedSharedTasksCompleted(
+  taskIds: string[],
+  workspaceId: string,
+  completed: boolean
+) {
+  const session = await requireSession();
+  const ownerId = requireOwnerId(session);
+  const ids = taskIdsSchema.parse(taskIds);
+  const wsId = taskIdSchema.parse(workspaceId);
+  const isCompleted = z.boolean().parse(completed);
+
+  const membership = await getWorkspaceMembership(wsId, ownerId);
+  if (!membership) throw new Error("Not a workspace member");
+
+  const completedBy =
+    typeof session.user?.email === "string" ? session.user.email : undefined;
+
+  await setSharedTasksCompletedByIds(ids, wsId, isCompleted, completedBy);
+  revalidatePath("/");
   revalidatePath("/completed");
 }
 

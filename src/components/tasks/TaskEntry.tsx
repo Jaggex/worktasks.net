@@ -47,10 +47,14 @@ export function TaskEntry({
   const dueDateLabel = dueDate ? formatDueDate(dueDate) : null;
   const overdue = dueDate && !completed && isOverdue(dueDate);
   const dueToday = dueDate && !completed && isDueToday(dueDate);
+  const hasMessage = !!message?.trim();
+  const isOpen = expanded && hasMessage;
 
   return (
     <div
-      className={`flex flex-col gap-1 rounded-md px-3 py-2 ${backgroundClass}`}
+      className={`flex flex-col gap-1 rounded-md px-3 py-2 transition-shadow ${backgroundClass} ${
+        isOpen ? "ring-1 ring-inset ring-zinc-500/50" : ""
+      }`}
     >
       {/* Title row: title + actions on same line */}
       <div className="flex items-center justify-between gap-2">
@@ -61,6 +65,24 @@ export function TaskEntry({
         >
           <div className="flex items-center gap-2">
             <span className="text-md text-gray-100">{title}</span>
+            {hasMessage ? (
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                viewBox="0 0 20 20"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={`h-4 w-4 shrink-0 transition-transform ${
+                  expanded ? "rotate-180 text-zinc-200" : "text-zinc-400"
+                }`}
+                aria-hidden="true"
+                data-testid="message-indicator"
+              >
+                <path d="M5 8l5 5 5-5" />
+              </svg>
+            ) : null}
             {dueDateLabel ? (
               <span
                 className={`shrink-0 text-xs ${
@@ -91,8 +113,8 @@ export function TaskEntry({
           ))}
         </div>
       ) : null}
-      {expanded && message ? (
-        <div className="text-xs mt-2 text-zinc-100 whitespace-pre-wrap">
+      {isOpen ? (
+        <div className="mt-2 whitespace-pre-wrap rounded-r border-l-2 border-zinc-400 bg-black/20 px-3 py-2 text-xs text-zinc-100">
           {message}
         </div>
       ) : null}
