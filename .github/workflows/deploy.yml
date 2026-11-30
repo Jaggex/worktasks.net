@@ -14,7 +14,8 @@ env:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    # Pinned: Playwright 1.60 can't install browsers on ubuntu-latest (26.04)
+    runs-on: ubuntu-24.04
 
     # E2E tests run against an in-memory MongoDB with a seeded test user
     # (see e2e/test-server.mjs), so no database or user secrets are needed here.
